@@ -13,8 +13,12 @@ USE_PROCD=1
 #             otherwise netifd's packet steering sets RPS
 #             0 (default): RPS off on every interface
 #             1: Wi-Fi interfaces on all CPUs
-#             2: bridge ports on CPU0, WAN on the other CPUs,
-#                Wi-Fi on all CPUs
+#             2: bridge ports on CPU0, WAN and VPN tunnels on the other
+#                CPUs, Wi-Fi on all CPUs
+#
+# /etc/hotplug.d/net/30-smp-rps sets RPS on devices created later (a VPN
+# tunnel at each start, Wi-Fi interfaces after a wifi reload), and
+# /usr/libexec/platform/packet-steering.sh keeps netifd from resetting it.
 
 STARTUP_DELAY=30
 STARTUP_MARKER=/tmp/smp_affinity.done
@@ -36,6 +40,8 @@ name:mt7996e 3
 "
 
 extra_command "run_deferred" "Run the delayed boot-time setup"
+extra_command "rps_apply" "Set RPS again on every network device"
+extra_command "rps_dev" "Set RPS on a network device created after the setup"
 
 log() {
 	logger -t smp_affinity -p "daemon.${2:-notice}" "$1"
@@ -109,61 +115,104 @@ wan_dev_cb() {
 	[ -n "$dev" ] && wan_devs="$wan_devs $(base_dev "$dev")"
 }
 
-set_rps() {
-	local rps_type="$1"
-	local ncpu all dev port mask rxq
-	local wan_devs="" bridge_devs=""
+# WireGuard, OpenVPN DCO and tun devices, whatever their name. Each hands
+# what it decrypts to the stack on one CPU at a time.
+vpn_dev() {
+	grep -qsxE 'DEVTYPE=(wireguard|ovpn)' "/sys/class/net/$1/uevent" ||
+		[ -e "/sys/class/net/$1/tun_flags" ]
+}
 
-	ncpu=$(grep -c '^processor' /proc/cpuinfo)
-	all=$(( (1 << ncpu) - 1 ))
+# Sets rps_type, all, wan_devs and bridge_devs for rps_mask
+rps_prepare() {
+	local port
 
-	if [ "$rps_type" = 2 ]; then
-		. /lib/functions/network.sh
-		network_flush_cache
-		config_load network
-		config_foreach wan_dev_cb interface
+	config_load smp
+	config_get rps_type settings rps_type 0
 
-		for port in /sys/class/net/br-lan/brif/*; do
-			[ -e "$port" ] || continue
-			port=${port##*/}
-			case "$port" in
-			wlan*|phy*|*mld*) ;;
-			*) bridge_devs="$bridge_devs $(base_dev "$port")" ;;
-			esac
-		done
-	fi
+	all=$(( (1 << $(grep -c '^processor' /proc/cpuinfo)) - 1 ))
+	wan_devs=""
+	bridge_devs=""
+	[ "$rps_type" = 2 ] || return 0
 
-	for dev in /sys/class/net/*; do
-		dev=${dev##*/}
-		mask=0
+	. /lib/functions/network.sh
+	network_flush_cache
+	config_load network
+	config_foreach wan_dev_cb interface
 
-		case "$dev" in
+	for port in /sys/class/net/br-lan/brif/*; do
+		[ -e "$port" ] || continue
+		port=${port##*/}
+		case "$port" in
+		wlan*|phy*|*mld*) ;;
+		*) bridge_devs="$bridge_devs $(base_dev "$port")" ;;
+		esac
+	done
+}
+
+# Prints the RPS mask of a device, or fails for a device RPS is not set on
+rps_mask() {
+	local mask=0
+
+	if vpn_dev "$1"; then
+		[ "$rps_type" = 2 ] && mask=$(( all & ~1 ))
+	else
+		case "$1" in
 		wlan*|phy*|*mld*)
 			[ "$rps_type" = 1 ] || [ "$rps_type" = 2 ] && mask=$all
 			;;
 		eth*|lan*|wan*|sfp*)
-			case " $bridge_devs " in *" $dev "*) mask=$(( mask | 1 )) ;; esac
-			case " $wan_devs " in *" $dev "*) mask=$(( mask | (all & ~1) )) ;; esac
+			case " $bridge_devs " in *" $1 "*) mask=$(( mask | 1 )) ;; esac
+			case " $wan_devs " in *" $1 "*) mask=$(( mask | (all & ~1) )) ;; esac
 			;;
 		*)
-			continue
+			return 1
 			;;
 		esac
+	fi
+	printf '%x\n' "$mask"
+}
 
-		mask=$(printf '%x' "$mask")
-		for rxq in /sys/class/net/"$dev"/queues/rx-*/rps_cpus; do
-			[ -e "$rxq" ] && echo "$mask" > "$rxq"
-		done
-		log "RPS of $dev set to $mask"
+# Writes a mask to every receive queue of a device, logging only changes
+rps_write() {
+	local dev="$1" mask="$2" rxq cur changed=0
+
+	for rxq in /sys/class/net/"$dev"/queues/rx-*/rps_cpus; do
+		[ -e "$rxq" ] || continue
+		cur=$(tr -d ',' < "$rxq")
+		[ $(( 0x${cur:-0} )) -eq $(( 0x$mask )) ] && continue
+		echo "$mask" > "$rxq" && changed=1
+	done
+	[ "$changed" = 1 ] && log "RPS of $dev set to $mask"
+	return 0
+}
+
+set_rps() {
+	local rps_type all wan_devs bridge_devs dev mask
+
+	rps_prepare
+	for dev in /sys/class/net/*; do
+		dev=${dev##*/}
+		mask=$(rps_mask "$dev") && rps_write "$dev" "$mask"
 	done
 }
 
-run_setup() {
-	local enabled rps_type packet_steering
+# True when this script sets RPS: enabled, on this board, with netifd's
+# packet steering off
+rps_owned() {
+	local enabled
 
 	config_load smp
 	config_get_bool enabled settings enabled 1
-	config_get rps_type settings rps_type 0
+	[ "$enabled" = 1 ] || return 1
+	[ "$(board_name)" = glinet,gl-be14000 ] || return 1
+	[ "$(uci -q get network.globals.packet_steering)" = 0 ]
+}
+
+run_setup() {
+	local enabled packet_steering
+
+	config_load smp
+	config_get_bool enabled settings enabled 1
 
 	if [ "$enabled" != 1 ]; then
 		log "Disabled in /etc/config/smp"
@@ -174,7 +223,7 @@ run_setup() {
 
 			packet_steering=$(uci -q get network.globals.packet_steering)
 			if [ "${packet_steering:-1}" = 0 ]; then
-				set_rps "$rps_type"
+				set_rps
 			else
 				# netifd places RPS away from the CPUs that take the
 				# receive IRQs, so it has to see the new layout
@@ -190,6 +239,28 @@ run_setup() {
 
 	# Also when disabled, so that a later reload runs at once
 	touch "$STARTUP_MARKER"
+}
+
+# Called by /usr/libexec/platform/packet-steering.sh on every network,
+# firewall or interface event; fails when netifd should set RPS instead
+rps_apply() {
+	rps_owned || return 1
+	# The boot-time run sets it the first time
+	[ -f "$STARTUP_MARKER" ] || return 0
+	set_rps
+}
+
+# Called by /etc/hotplug.d/net/30-smp-rps for a device added after the setup
+rps_dev() {
+	local rps_type all wan_devs bridge_devs mask
+
+	[ -n "$1" ] && [ -d "/sys/class/net/$1" ] || return 0
+	[ -f "$STARTUP_MARKER" ] || return 0
+	rps_owned || return 0
+
+	rps_prepare
+	mask=$(rps_mask "$1") && rps_write "$1" "$mask"
+	return 0
 }
 
 run_deferred() {
@@ -216,9 +287,4 @@ reload_service() {
 
 service_triggers() {
 	procd_add_reload_trigger "smp" "network"
-
-	# Interfaces created later start without RPS; netifd's packet steering
-	# handles that itself when it is on
-	[ "$(uci -q get network.globals.packet_steering)" = 0 ] &&
-		procd_add_raw_trigger "interface.*" 1000 "$initscript" reload
 }
