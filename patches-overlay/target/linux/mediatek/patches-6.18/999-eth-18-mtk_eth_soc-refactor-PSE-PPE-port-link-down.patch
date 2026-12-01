@@ -1,0 +1,88 @@
+---
+[v2] net: ethernet: mtk_eth_soc: refactor PSE PPE port link down for NETSYS SER
+
+Refactor PPE port link down handling for System Error Recovery (SER).
+This simplifies the flow by removing manual re-enable code since
+hardware automatically re-enables PSE PPE ports after NETSYS SER.
+---
+v2: Add the missing equal sign to the MTK_FE_GLO_CFG definition.
+v1: Refactor PSE PPE port link down flow for NETSYS SER.
+---
+
+Refreshed for the OpenWrt 6.18 tree (context only, no code changes).
+---
+diff --git a/drivers/net/ethernet/mediatek/mtk_eth_soc.c b/drivers/net/ethernet/mediatek/mtk_eth_soc.c
+index dbe2b7d62..3272b1e51 100644
+--- a/drivers/net/ethernet/mediatek/mtk_eth_soc.c
++++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.c
+@@ -5021,15 +5021,10 @@ static void mtk_prepare_for_reset(struct mtk_eth *eth)
+ 	int i;
+ 
+ 	/* set FE PPE ports link down */
+-	for (i = MTK_GMAC1_ID;
+-	     i <= (mtk_is_netsys_v3_or_greater(eth) ? MTK_GMAC3_ID : MTK_GMAC2_ID);
+-	     i += 2) {
+-		val = mtk_r32(eth, MTK_FE_GLO_CFG(i)) | MTK_FE_LINK_DOWN_P(PSE_PPE0_PORT);
+-		if (MTK_HAS_CAPS(eth->soc->caps, MTK_RSTCTRL_PPE1))
+-			val |= MTK_FE_LINK_DOWN_P(PSE_PPE1_PORT);
+-		if (MTK_HAS_CAPS(eth->soc->caps, MTK_RSTCTRL_PPE2))
+-			val |= MTK_FE_LINK_DOWN_P(PSE_PPE2_PORT);
+-		mtk_w32(eth, val, MTK_FE_GLO_CFG(i));
++	for (i = 0; i < ARRAY_SIZE(eth->ppe); i++) {
++		val = mtk_r32(eth, MTK_FE_GLO_CFG(PSE_PPE_PORT(i)));
++		val |= MTK_FE_LINK_DOWN_P(PSE_PPE_PORT(i));
++		mtk_w32(eth, val, MTK_FE_GLO_CFG(PSE_PPE_PORT(i)));
+ 	}
+ 
+ 	/* adjust PPE configurations to prepare for reset */
+@@ -5050,7 +5045,6 @@ static void mtk_pending_work(struct work_struct *work)
+ {
+ 	struct mtk_eth *eth = container_of(work, struct mtk_eth, pending_work);
+ 	unsigned long restart = 0;
+-	u32 val;
+ 	int i;
+ 
+ 	rtnl_lock();
+@@ -5093,19 +5087,6 @@ static void mtk_pending_work(struct work_struct *work)
+ 		}
+ 	}
+ 
+-	/* set FE PPE ports link up */
+-	for (i = MTK_GMAC1_ID;
+-	     i <= (mtk_is_netsys_v3_or_greater(eth) ? MTK_GMAC3_ID : MTK_GMAC2_ID);
+-	     i += 2) {
+-		val = mtk_r32(eth, MTK_FE_GLO_CFG(i)) & ~MTK_FE_LINK_DOWN_P(PSE_PPE0_PORT);
+-		if (MTK_HAS_CAPS(eth->soc->caps, MTK_RSTCTRL_PPE1))
+-			val &= ~MTK_FE_LINK_DOWN_P(PSE_PPE1_PORT);
+-		if (MTK_HAS_CAPS(eth->soc->caps, MTK_RSTCTRL_PPE2))
+-			val &= ~MTK_FE_LINK_DOWN_P(PSE_PPE2_PORT);
+-
+-		mtk_w32(eth, val, MTK_FE_GLO_CFG(i));
+-	}
+-
+ 	clear_bit(MTK_RESETTING, &eth->state);
+ 
+ 	mtk_wed_fe_reset_complete();
+diff --git a/drivers/net/ethernet/mediatek/mtk_eth_soc.h b/drivers/net/ethernet/mediatek/mtk_eth_soc.h
+index ded910771..460d239da 100644
+--- a/drivers/net/ethernet/mediatek/mtk_eth_soc.h
++++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.h
+@@ -91,7 +91,7 @@
+ #define MTK_RSS_MAX_INDIRECTION_TABLE	128
+ 
+ /* Frame Engine Global Configuration */
+-#define MTK_FE_GLO_CFG(x)	(((x) == MTK_GMAC3_ID) ? 0x24 : 0x00)
++#define MTK_FE_GLO_CFG(x)	(((x) >= 8) ? 0x24 : 0x00)
+ #define MTK_FE_LINK_DOWN_P(x)	BIT(((x) + 8) % 16)
+ 
+ /* Frame Engine Global Reset Register */
+@@ -962,6 +962,9 @@ enum mtk_pse_port {
+ 	PSE_PORT_MAX
+ };
+ 
++#define PSE_PPE_PORT(x)		(((x) == 0) ? PSE_PPE0_PORT : \
++				 ((x) == 1) ? PSE_PPE1_PORT : PSE_PPE2_PORT)
++
+ #define PSE_WDMA_PORT(x)	(((x) == 0) ? PSE_WDMA0_PORT : \
+ 				 ((x) == 1) ? PSE_WDMA1_PORT : \
+ 					       PSE_WDMA2_PORT)
