@@ -16,10 +16,14 @@ processed, in the same order.
 Taken from https://github.com/OddBlueDog/openwrt (branch milkflint-25.12,
 package/kernel/mt76/patches/0086-wifi-mt76-count-consumed-rx-events-against-the-NAPI-.patch),
 adapted to mt76 10be1829 and this tree's patches.
+
+[Refreshed for upstream OpenWrt mt76 e64dbfa6 (2026-12-08).]
 ---
+diff --git a/dma.c b/dma.c
+index f5203f39..bcbb1bc2 100644
 --- a/dma.c
 +++ b/dma.c
-@@ -1090,9 +1090,16 @@ mt76_dma_rx_process(struct mt76_dev *dev, struct mt76_queue *q, int budget)
+@@ -1068,9 +1068,16 @@ mt76_dma_rx_process(struct mt76_dev *dev, struct mt76_queue *q, int budget)
  			continue;
  		}
  

@@ -23,13 +23,17 @@ another hw are left as they are: those stations are being removed.
 Taken from https://github.com/OddBlueDog/openwrt (branch milkflint-25.12,
 package/kernel/mt76/patches/0077-wifi-mt76-keep-txqs-scheduled-while-a-reset-or-off-c.patch),
 adapted to mt76 10be1829 and this tree's patches.
+
+[Adapted to upstream mt76 e64dbfa6: there the txq's phy is taken with mt76_dev_phy() into phy, not wcid_phy.]
 ---
+diff --git a/tx.c b/tx.c
+index 8454a2b7..fbcfc6e8 100644
 --- a/tx.c
 +++ b/tx.c
-@@ -646,8 +646,18 @@ mt76_txq_schedule_list(struct mt76_phy *phy, enum mt76_txq_id qid)
+@@ -678,8 +678,18 @@ mt76_txq_schedule_list(struct mt76_phy *phy, enum mt76_txq_id qid)
  			continue;
  
- 		phy = wcid_phy;
+ 		phy = mt76_dev_phy(dev, wcid->phy_idx);
 -		if (test_bit(MT76_RESET, &phy->state) || phy->offchannel)
 +		/*
 +		 * ieee80211_next_txq() took the txq off the active list, and
