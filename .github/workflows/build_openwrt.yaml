@@ -264,6 +264,7 @@ jobs:
       - name: Pin usteer-ng version
         run: |
           cd usteer-ng
+          git apply --index "$GITHUB_WORKSPACE/builder_repo/usteer-ng-patches/usteer-ng-monitor-check-libpcap-return-values.patch"
           SRC_SHA=$(git rev-parse HEAD)
           SRC_DATE=$(git show -s --format=%cd --date=short HEAD)
           sed -i -e '/^PKG_VERSION:=/d' -e "s|^PKG_SOURCE_VERSION:=.*|PKG_SOURCE_VERSION:=${SRC_SHA}\nPKG_SOURCE_DATE:=${SRC_DATE}\nPKG_RELEASE:=1|" openwrt/usteer-ng/Makefile
