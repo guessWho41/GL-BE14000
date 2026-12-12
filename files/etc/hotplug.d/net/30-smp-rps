@@ -1,8 +1,8 @@
 #!/bin/sh
 # smp_affinity sets RPS when its boot-time setup runs. A device created
-# afterwards, such as a VPN tunnel at each start or the Wi-Fi interfaces
-# after a wifi reload, starts with RPS off: give it what smp_affinity
-# gives its kind.
+# afterwards, such as a VPN tunnel at each start, a PPP device at each
+# connection or the Wi-Fi interfaces after a wifi reload, starts with RPS
+# off: give it what smp_affinity gives its kind.
 
 [ "$ACTION" = add ] || exit 0
 [ -f /tmp/smp_affinity.done ] || exit 0
