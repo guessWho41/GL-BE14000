@@ -34,7 +34,7 @@ return view.extend({
 				: _('Used because <em>Packet Steering</em> is disabled in the global network options.'));
 		o.value('0', _('Off: RPS off on every interface'));
 		o.value('1', _('Wi-Fi: Wi-Fi interfaces on all CPUs'));
-		o.value('2', _('Split: bridge ports on CPU0, WAN and VPN tunnels on the other CPUs, Wi-Fi on all CPUs'));
+		o.value('2', _('Split: bridge ports on CPU0, WAN, VPN tunnels and PPP devices on the other CPUs, Wi-Fi on all CPUs'));
 		o.default = '0';
 		o.rmempty = false;
 		o.depends('enabled', '1');
