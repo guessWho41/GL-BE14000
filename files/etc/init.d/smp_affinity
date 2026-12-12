@@ -160,7 +160,18 @@ rps_prepare() {
 		port=${port##*/}
 		case "$port" in
 		wlan*|phy*|*mld*) ;;
-		*) bridge_devs="$bridge_devs $(base_dev "$port")" ;;
+		*)
+			port=$(base_dev "$port")
+			if [ "$port" = wan ]; then
+				# The WAN port in the LAN bridge, as the uplink of an
+				# access point: it carries what the clients download,
+				# which RSS spreads, so steer it as a WAN (off CPU0)
+				# and not as the other bridge ports (CPU0)
+				wan_devs="$wan_devs wan"
+			else
+				bridge_devs="$bridge_devs $port"
+			fi
+			;;
 		esac
 	done
 }
