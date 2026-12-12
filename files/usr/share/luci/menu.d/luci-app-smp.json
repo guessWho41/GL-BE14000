@@ -1,0 +1,15 @@
+{
+	"admin/network/smp": {
+		"title": "SMP affinity",
+		"order": 65,
+		"action": {
+			"type": "view",
+			"path": "network/smp"
+		},
+		"depends": {
+			"acl": [ "luci-app-smp" ],
+			"fs": { "/etc/init.d/smp_affinity": "executable" },
+			"uci": { "smp": true }
+		}
+	}
+}

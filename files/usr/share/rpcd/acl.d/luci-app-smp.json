@@ -1,0 +1,11 @@
+{
+	"luci-app-smp": {
+		"description": "Grant access to the SMP affinity settings",
+		"read": {
+			"uci": [ "smp", "network" ]
+		},
+		"write": {
+			"uci": [ "smp" ]
+		}
+	}
+}
