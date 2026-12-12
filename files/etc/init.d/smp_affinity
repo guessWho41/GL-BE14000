@@ -13,11 +13,12 @@ USE_PROCD=1
 #             otherwise netifd's packet steering sets RPS
 #             0 (default): RPS off on every interface
 #             1: Wi-Fi interfaces on all CPUs
-#             2: bridge ports on CPU0, WAN and VPN tunnels on the other
-#                CPUs, Wi-Fi on all CPUs
+#             2: bridge ports on CPU0, WAN, VPN tunnels and PPP devices
+#                on the other CPUs, Wi-Fi on all CPUs
 #
 # /etc/hotplug.d/net/30-smp-rps sets RPS on devices created later (a VPN
-# tunnel at each start, Wi-Fi interfaces after a wifi reload), and
+# tunnel at each start, a PPP device at each connection, Wi-Fi interfaces
+# after a wifi reload), and
 # /usr/libexec/platform/packet-steering.sh keeps netifd from resetting it.
 
 STARTUP_DELAY=30
@@ -115,11 +116,26 @@ wan_dev_cb() {
 	[ -n "$dev" ] && wan_devs="$wan_devs $(base_dev "$dev")"
 }
 
-# WireGuard, OpenVPN DCO and tun devices, whatever their name. Each hands
-# what it decrypts to the stack on one CPU at a time.
+# WireGuard, OpenVPN DCO and tun devices, and PPP devices (pppoe-wan),
+# whatever their name. A tunnel hands what it decrypts to the stack on one
+# CPU at a time. RSS doesn't spread PPPoE (as measured on other Filogic
+# boards), so a PPPoE WAN receives on one ring and CPU, which also
+# decapsulates it. RPS on these devices spreads what follows.
 vpn_dev() {
-	grep -qsxE 'DEVTYPE=(wireguard|ovpn)' "/sys/class/net/$1/uevent" ||
+	grep -qsxE 'DEVTYPE=(wireguard|ovpn|ppp)' "/sys/class/net/$1/uevent" ||
 		[ -e "/sys/class/net/$1/tun_flags" ]
+}
+
+# netifd's packet steering only steers devices with hardware under them:
+# take off the VPN tunnels and PPP devices what rps_type 2 gave them, which
+# they would otherwise keep until they are made again.
+clear_vpn_rps() {
+	local dev
+
+	for dev in /sys/class/net/*; do
+		dev=${dev##*/}
+		vpn_dev "$dev" && rps_write "$dev" 0
+	done
 }
 
 # Sets rps_type, all, wan_devs and bridge_devs for rps_mask
@@ -228,6 +244,7 @@ run_setup() {
 				# netifd places RPS away from the CPUs that take the
 				# receive IRQs, so it has to see the new layout
 				log "RPS is left to netifd's packet steering"
+				clear_vpn_rps
 				/etc/init.d/packet_steering reload
 			fi
 			;;
