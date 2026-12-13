@@ -7,4 +7,5 @@
 [ "$ACTION" = add ] || exit 0
 [ -f /tmp/smp_affinity.done ] || exit 0
 
-/etc/init.d/smp_affinity rps_dev "$DEVICENAME"
+# hotplug-call runs each script in a subshell: exec saves a process
+exec /etc/init.d/smp_affinity rps_dev "$DEVICENAME"
