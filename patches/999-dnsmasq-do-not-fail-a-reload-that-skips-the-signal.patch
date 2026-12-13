@@ -1,0 +1,35 @@
+From: Andrea Pesaresi <andreapesaresi82@gmail.com>
+Subject: [PATCH] dnsmasq: do not fail a reload that skips the signal
+
+Commit 73fb6cceb2eb ("dnsmasq: do not signal an instance that the reload
+has just started") sends SIGHUP only to the instances that the reload
+leaves as they are. The test that skips the others is the last command
+of the loop, so the reload exits with 1 whenever the configuration of
+the last running instance has changed, which is what most reloads are
+for.
+
+A caller that checks the exit status takes that for a failure. A
+hotplug script that points dnsmasq at the DNS servers of a VPN tunnel
+reported a failed reload on every ifup and ifdown of the tunnel,
+although procd had restarted dnsmasq with the new configuration.
+
+Skip the signal without making it the exit status of the reload.
+
+Fixes: 73fb6cceb2eb ("dnsmasq: do not signal an instance that the reload has just started")
+
+---
+--- a/package/network/services/dnsmasq/files/dnsmasq.init
++++ b/package/network/services/dnsmasq/files/dnsmasq.init
+@@ -1505,9 +1505,11 @@ reload_service() {
+ 	# its configuration file or its parameters have changed, has just
+ 	# read them, and the signal would reach it before dnsmasq runs in
+ 	# its jail. That ends the instance or leaves it without a listener.
++	# A skipped signal is no failure of the reload.
+ 	for cfg in $running; do
+-		[ "${cfg#*:}" = "$(instance_sum "${cfg%%:*}")" ] &&
++		if [ "${cfg#*:}" = "$(instance_sum "${cfg%%:*}")" ]; then
+ 			procd_send_signal dnsmasq "${cfg%%:*}"
++		fi
+ 	done
+ }
+ 
