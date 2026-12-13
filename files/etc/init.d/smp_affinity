@@ -28,10 +28,12 @@ STARTUP_MARKER=/tmp/smp_affinity.done
 # /proc/interrupts>. Entries the running kernel does not have are skipped.
 #   221-224  Ethernet RX rings pdma0-3 (with RSS)
 #   229      Ethernet TX (fe1)
-#   230      Ethernet RX (fe2, without RSS)
+#   230      Ethernet RX (fe2), only requested without RSS
+# An entry starting with "?" is optional: it is skipped without a log line
+# when the running kernel does not have it.
 IRQ_CPUS="
 221 0
-230 0
+?230 0
 222 1
 229 1
 223 2
@@ -66,7 +68,7 @@ base_dev() {
 }
 
 pin_irqs() {
-	local virq cpu entry
+	local virq cpu entry id
 
 	pgrep -x irqbalance >/dev/null &&
 		log "irqbalance is running and may move these IRQs again" warn
@@ -86,18 +88,24 @@ pin_irqs() {
 			for (i = 1; i <= n; i++) {
 				if (split(line[i], f, " ") != 2)
 					continue
-				key = (f[1] ~ /^name:/) ? f[1] : "hw" f[1]
+				id = f[1]
+				sub(/^\?/, "", id)
+				key = (id ~ /^name:/) ? id : "hw" id
 				print ((key in found) ? found[key] : "-"), f[2], f[1]
 			}
 		}
 	' /proc/interrupts | while read -r virq cpu entry; do
 		[ -d "/sys/devices/system/cpu/cpu$cpu" ] || continue
+		id=${entry#\?}
 		if [ "$virq" = "-" ]; then
-			log "IRQ $entry not present, skipping"
+			[ "$id" = "$entry" ] && log "IRQ $id not present, skipping"
+		elif [ "$(cat "/proc/irq/$virq/smp_affinity_list")" = "$cpu" ]; then
+			# already there: nothing to write or log
+			:
 		elif echo "$cpu" > "/proc/irq/$virq/smp_affinity_list"; then
-			log "IRQ $entry (Linux IRQ $virq) pinned to CPU$cpu"
+			log "IRQ $id (Linux IRQ $virq) pinned to CPU$cpu"
 		else
-			log "Failed to pin IRQ $entry (Linux IRQ $virq) to CPU$cpu" err
+			log "Failed to pin IRQ $id (Linux IRQ $virq) to CPU$cpu" err
 		fi
 	done
 }
