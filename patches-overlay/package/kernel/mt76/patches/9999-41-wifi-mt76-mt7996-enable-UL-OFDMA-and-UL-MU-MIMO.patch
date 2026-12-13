@@ -1,0 +1,28 @@
+Subject: [PATCH] wifi: mt76: mt7996: enable UL OFDMA and UL MU-MIMO
+
+mt7996_mcu_sta_muru_tlv() enables DL OFDMA and DL MU-MIMO for each
+station but leaves ofdma_ul_en and mimo_ul_en at zero, so the firmware
+never schedules uplink OFDMA or uplink MU-MIMO, although the driver
+advertises full and partial bandwidth UL MU-MIMO in the HE capabilities.
+
+The muru support for mt7996 (b511a437, "wifi: mt76: mt7996: add muru
+support") added the DL flags only and gives no reason for the UL ones.
+On mt7915 both were removed in 2020 because the firmware was not ready
+and hung (75977a85), UL MU-MIMO came back in 2021 (cfbbd861) and was
+turned off again for mt7915 only in 2022 for latency spikes and tx
+hangs (e5228343), and stays on for mt7916 and mt7986. MediaTek's own
+SDK for mt7996 enables all four directions by default (muru_onoff 0xf).
+
+Enable UL OFDMA and UL MU-MIMO as the SDK does. Experimental.
+---
+--- a/mt7996/mcu.c
++++ b/mt7996/mcu.c
+@@ -3373,6 +3373,8 @@ mt7996_mcu_sta_muru_tlv(struct mt7996_dev *dev, struct sk_buff *skb,
+ 			       link_conf->vht_mu_beamformer ||
+ 			       link_conf->vht_mu_beamformee;
+ 	muru->cfg.ofdma_dl_en = true;
++	muru->cfg.ofdma_ul_en = true;
++	muru->cfg.mimo_ul_en = true;
+ 
+ 	if (link_sta->vht_cap.vht_supported)
+ 		muru->mimo_dl.vht_mu_bfee =
