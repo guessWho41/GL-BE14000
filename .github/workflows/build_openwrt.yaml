@@ -344,15 +344,18 @@ jobs:
             echo "::error::mediatek builds kernel $kver, update the *-6.18 folders in patches-overlay"
             exit 1
           fi
+          git ls-files --others --exclude-standard -z -- target package | while IFS= read -r -d '' dst; do
+            case "$dst" in *.patch) ;; *) continue ;; esac
+            [ -f "builder_repo/patches-overlay/$dst" ] || rm -fv "$dst"
+          done
           while IFS= read -r -d '' src; do
             dst=${src#builder_repo/patches-overlay/}
-            [ "$(readlink "$dst" 2>/dev/null)" = "$PWD/$src" ] && continue
-            if [ -e "$dst" ] || [ -L "$dst" ]; then
+            if git ls-files --error-unmatch -- "$dst" >/dev/null 2>&1; then
               echo "::error::$dst already exists in the OpenWrt tree"
               exit 1
             fi
             mkdir -p "$(dirname "$dst")"
-            ln -sv "$PWD/$src" "$dst"
+            cmp -s "$src" "$dst" || cp -pv "$src" "$dst"
           done < <(find builder_repo/patches-overlay -type f -print0 | sort -z)
           make defconfig
 
