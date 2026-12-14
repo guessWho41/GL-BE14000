@@ -11,13 +11,11 @@ Signed-off-by: Rex Lu <rex.lu@mediatek.com>
  drivers/net/ethernet/mediatek/mtk_wed.c | 19 +++++++++++++++----
  1 file changed, 15 insertions(+), 4 deletions(-)
 
-diff --git a/drivers/net/ethernet/mediatek/mtk_wed.c b/drivers/net/ethernet/mediatek/mtk_wed.c
-index 0c2bb61..d26d3d6 100644
 --- a/drivers/net/ethernet/mediatek/mtk_wed.c
 +++ b/drivers/net/ethernet/mediatek/mtk_wed.c
-@@ -2182,21 +2182,32 @@ mtk_wed_reset_dma(struct mtk_wed_device *dev)
+@@ -1891,21 +1891,32 @@ mtk_wed_reset_dma(struct mtk_wed_device *dev)
  
- 	/* 3. reset WED TX BM */
+ 	/* 3. reset WED WPDMA tx */
  	wed_clr(dev, MTK_WED_CTRL, MTK_WED_CTRL_WED_TX_FREE_AGENT_EN);
 +	mtk_wed_poll_busy(dev, MTK_WED_CTRL,
 +			  MTK_WED_CTRL_WED_TX_FREE_AGENT_BUSY);
@@ -51,7 +49,6 @@ index 0c2bb61..d26d3d6 100644
 +	}
  
  	/* 4. reset WED WPDMA tx */
- 	mtk_wed_wpdma_tx_reset(dev);
+ 	busy = mtk_wed_poll_busy(dev, MTK_WED_WPDMA_GLO_CFG,
 -- 
 2.45.2
-
