@@ -1,8 +1,8 @@
 diff --git a/package/network/config/qosify/files/qosify-status b/package/network/config/qosify/files/qosify-status
-index dc58232..298d351 100644
+index dc58232..59f0765 100644
 --- a/package/network/config/qosify/files/qosify-status
 +++ b/package/network/config/qosify/files/qosify-status
-@@ -2,7 +2,15 @@
+@@ -2,7 +2,16 @@
  . /usr/share/libubox/jshn.sh
  
  dev_status() {
@@ -13,7 +13,8 @@ index dc58232..298d351 100644
 +	echo "$root"
 +	case "$root" in
 +	"qdisc cake_mq "*)
-+		tc -s qdisc sh dev "$1" | sed -n '/^qdisc cake /,/^$/p'
++		# cake_mq keeps the tin stats in its per-queue cake children
++		tc -s qdisc sh dev "$1" | awk '/^qdisc /{p=/^qdisc cake /} p'
 +		;;
 +	esac
  	echo
