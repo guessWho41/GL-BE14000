@@ -184,6 +184,33 @@ jobs:
         with:
           path: builder_repo
 
+      - name: Apply overlay patches
+        run: |
+          kver=$(sed -n 's/^KERNEL_PATCHVER:=//p' target/linux/mediatek/Makefile)
+          if [ "${{ inputs.testing_kernel }}" = "true" ]; then
+            tver=$(sed -n 's/^KERNEL_TESTING_PATCHVER:=//p' target/linux/mediatek/Makefile)
+            kver=${tver:-$kver}
+          fi
+          if [ -n "$(find builder_repo/patches-overlay -path '*-6.18/*' -type f -print -quit)" ] &&
+             [ "$kver" != "6.18" ]; then
+            echo "::error::mediatek builds kernel $kver, update the *-6.18 folders in patches-overlay"
+            exit 1
+          fi
+          # Copies from earlier runs whose patch is gone: untracked .patch files with no source in patches-overlay
+          git ls-files --others --exclude-standard -z -- target package | while IFS= read -r -d '' dst; do
+            case "$dst" in *.patch) ;; *) continue ;; esac
+            [ -f "builder_repo/patches-overlay/$dst" ] || rm -fv "$dst"
+          done
+          # Overlays must not replace files that are part of OpenWrt
+          while IFS= read -r -d '' src; do
+            dst=${src#builder_repo/patches-overlay/}
+            if git ls-files --error-unmatch -- "$dst" >/dev/null 2>&1; then
+              echo "::error::$dst already exists in the OpenWrt tree"
+              exit 1
+            fi
+          done < <(find builder_repo/patches-overlay -type f -print0)
+          rsync -rt --itemize-changes builder_repo/patches-overlay/ ./
+
       - name: Restore host tools from cache (GitHub-hosted)
         if: runner.environment == 'github-hosted' && inputs.reuse_build_artifacts
         uses: actions/cache/restore@v6
@@ -268,7 +295,7 @@ jobs:
           SRC_DATE=$(git show -s --format=%cd --date=short HEAD)
           sed -i -e '/^PKG_VERSION:=/d' -e "s|^PKG_SOURCE_VERSION:=.*|PKG_SOURCE_VERSION:=${SRC_SHA}\nPKG_SOURCE_DATE:=${SRC_DATE}\nPKG_RELEASE:=1|" openwrt/usteer-ng/Makefile
 
-      - name: Apply feed patches
+      - name: Apply feeds patches
         run: |
           export LC_ALL=C
           for dir in builder_repo/patches-feeds/*/; do
@@ -334,29 +361,6 @@ jobs:
           while IFS= read -r -d '' file; do
             patch -f -p1 -i "${file}"
           done < <(find builder_repo/patches -name "*.patch" -print0 | sort -z)
-          kver=$(sed -n 's/^KERNEL_PATCHVER:=//p' target/linux/mediatek/Makefile)
-          if [ "${{ inputs.testing_kernel }}" = "true" ]; then
-            tver=$(sed -n 's/^KERNEL_TESTING_PATCHVER:=//p' target/linux/mediatek/Makefile)
-            kver=${tver:-$kver}
-          fi
-          if [ -n "$(find builder_repo/patches-overlay -path '*-6.18/*' -type f -print -quit)" ] &&
-             [ "$kver" != "6.18" ]; then
-            echo "::error::mediatek builds kernel $kver, update the *-6.18 folders in patches-overlay"
-            exit 1
-          fi
-          git ls-files --others --exclude-standard -z -- target package | while IFS= read -r -d '' dst; do
-            case "$dst" in *.patch) ;; *) continue ;; esac
-            [ -f "builder_repo/patches-overlay/$dst" ] || rm -fv "$dst"
-          done
-          while IFS= read -r -d '' src; do
-            dst=${src#builder_repo/patches-overlay/}
-            if git ls-files --error-unmatch -- "$dst" >/dev/null 2>&1; then
-              echo "::error::$dst already exists in the OpenWrt tree"
-              exit 1
-            fi
-            mkdir -p "$(dirname "$dst")"
-            cmp -s "$src" "$dst" || cp -pv "$src" "$dst"
-          done < <(find builder_repo/patches-overlay -type f -print0 | sort -z)
           make defconfig
 
       - name: Build firmware
