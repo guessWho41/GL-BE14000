@@ -1,6 +1,6 @@
 # GL-BE14000
 GL.iNet Flint 4 (GL-BE14000) custom build with LuCi.
-Repository for building custom [OpenWrt](https://github.com/openwrt/openwrt) for GL.iNet Flint 4 (GL-BE14000) based on [Cjom's](https://forum.openwrt.org/u/cjom) [GL-MT6000 custom OpenWrt firmware builder](https://github.com/cjom/gl-mt6000) and [Pesa1234's](https://forum.openwrt.org/u/pesa1234) [GL.iNET - MT 6000 custom build](https://github.com/pesa1234/MT6000_cust_build) with following customisations:
+Repository for building custom [OpenWrt](https://github.com/openwrt/openwrt) for GL.iNet Flint 4 (GL-BE14000) based on [Pesa1234's](https://forum.openwrt.org/u/pesa1234) [GL.iNET - MT 6000 custom build](https://github.com/pesa1234/MT6000_cust_build) and [Cjom's](https://forum.openwrt.org/u/cjom) [GL-MT6000 custom OpenWrt firmware builder](https://github.com/cjom/gl-mt6000) with following customisations:
 
 <!-- package-list-start -->
 - [Pesa1234's](https://forum.openwrt.org/u/pesa1234) [patches](https://github.com/pesa1234/openwrt)
