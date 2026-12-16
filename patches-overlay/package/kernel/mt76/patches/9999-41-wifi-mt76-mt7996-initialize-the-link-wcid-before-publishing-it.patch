@@ -1,0 +1,33 @@
+Subject: [PATCH] wifi: mt76: mt7996: initialize the link wcid before publishing it
+
+mt7996_mac_sta_init_link() stores the new link in msta->link[] and its
+wcid in dev->mt76.wcid[] before it calls mt76_wcid_init(). Until then a
+reader can find a wcid whose tx_pending and tx_offchannel queue heads,
+tx_list and pktid idr are not initialized (all zero for a new link),
+and mt76_tx() only checks that the wcid is in dev->mt76.wcid[] before
+it queues a frame on it.
+
+mt7996_vif_link_add() initializes its wcid before publishing it. Do the
+same for station links.
+
+This replaces MediaTek's "wifi: mt76: add sanity check to prevent kernel
+crash" (Peter Chiu), which tested the queue head in mt76_tx() instead
+and dereferenced sta, which can be NULL there.
+---
+diff --git a/mt7996/main.c b/mt7996/main.c
+index 63ce196..463a97c 100644
+--- a/mt7996/main.c
++++ b/mt7996/main.c
+@@ -1899,10 +1899,11 @@ mt7996_mac_sta_init_link(struct mt7996_dev *dev,
+ 	msta_link->airtime_tx = 0;
+ 	msta_link->airtime_rx = 0;
+ 
++	mt76_wcid_init(&msta_link->wcid, phy->mt76->band_idx);
++
+ 	rcu_assign_pointer(msta->link[link_id], msta_link);
+ 
+ 	rcu_assign_pointer(dev->mt76.wcid[idx], &msta_link->wcid);
+-	mt76_wcid_init(&msta_link->wcid, phy->mt76->band_idx);
+ 	mt7996_mac_sta_ps_update(dev, msta);
+ 
+ 	return 0;
