@@ -1,0 +1,272 @@
+Subject: [PATCH] AP MLD: list the other links in the neighbor DB of each link
+
+A station associated with a single link of an AP MLD, such as a Wi-Fi 4 or
+Wi-Fi 5 station, gets an empty Neighbor Report Response: the neighbor DB of
+an affiliated AP holds only its own report (hostapd_neighbor_set_own_report())
+and the entries that rrm_nr_set adds, and the own report is never included
+in a response without an LCI or civic request. So such a station does not
+learn about the other links of the AP MLD it could move to.
+
+Keep a copy of the own report of every other affiliated AP in the neighbor
+DB of each affiliated AP:
+
+- hostapd_neighbor_set_own_report() pushes the new own report to the other
+  links and pulls theirs, so the copies follow channel switches and SSID
+  changes (a copy with a previous SSID is dropped)
+- hostapd_mld_remove_link() removes the copies of the leaving link from the
+  other links and its copies of them
+- rrm_nr_set keeps the copies and ignores list entries for a BSSID of
+  another link, so usteer or a static list cannot replace them
+- a non-AP MLD does not get the other links of its AP MLD in a Neighbor
+  Report Response; it finds them in the Basic Multi-Link and Reduced
+  Neighbor Report elements
+
+As the own reports, the copies exist only with rrm_neighbor_report enabled.
+
+---
+diff --git a/src/ap/hostapd.c b/src/ap/hostapd.c
+index 8f45019..8aa0b13 100644
+--- a/src/ap/hostapd.c
++++ b/src/ap/hostapd.c
+@@ -8591,6 +8591,8 @@ int hostapd_mld_remove_link(struct hostapd_data *hapd)
+ 	if (!hapd->link.next)
+ 		return 0;
+ 
++	hostapd_neighbor_remove_mld_reports(hapd);
++
+ 	dl_list_del(&hapd->link);
+ 	mld->num_links--;
+ 
+diff --git a/src/ap/hostapd.h b/src/ap/hostapd.h
+index ee9d050..e49381a 100644
+--- a/src/ap/hostapd.h
++++ b/src/ap/hostapd.h
+@@ -175,6 +175,8 @@ struct hostapd_neighbor_entry {
+ 	int stationary;
+ 	u32 short_ssid;
+ 	u8 bss_parameters;
++	/* Copy of the own report of another affiliated AP of the AP MLD */
++	bool mld_link;
+ };
+ 
+ struct hostapd_sae_commit_queue {
+diff --git a/src/ap/neighbor_db.c b/src/ap/neighbor_db.c
+index fd4f881..c0bc402 100644
+--- a/src/ap/neighbor_db.c
++++ b/src/ap/neighbor_db.c
+@@ -103,6 +103,7 @@ static void hostapd_neighbor_clear_entry(struct hostapd_neighbor_entry *nr)
+ 	nr->stationary = 0;
+ 	nr->short_ssid = 0;
+ 	nr->bss_parameters = 0;
++	nr->mld_link = false;
+ }
+ 
+ 
+@@ -336,10 +337,123 @@ void hostapd_neighbor_set_own_report(struct hostapd_data *hapd)
+ 			     hapd->iconf->civic, hapd->iconf->stationary_ap, 0);
+ 
+ 	wpabuf_free(nr);
++
++	hostapd_neighbor_sync_mld_reports(hapd);
+ #endif /* NEED_AP_MLME */
+ }
+ 
+ 
++#ifdef CONFIG_IEEE80211BE
++
++/*
++ * The neighbor DB of each affiliated AP of an AP MLD holds a copy of the own
++ * report of every other affiliated AP, so that a Neighbor Report Response and
++ * a BSS Transition Management Request name the other links to a station that
++ * is associated with a single link. The copies follow the own reports: they
++ * are refreshed whenever an own report is set and removed with the link.
++ */
++
++static void hostapd_neighbor_remove_mld_copies(struct hostapd_data *hapd,
++					       const u8 *bssid)
++{
++	struct hostapd_neighbor_entry *nr, *prev;
++
++	dl_list_for_each_safe(nr, prev, &hapd->nr_db,
++			      struct hostapd_neighbor_entry, list) {
++		if (nr->mld_link &&
++		    (!bssid || ether_addr_equal(nr->bssid, bssid)))
++			hostapd_neighbor_free(nr);
++	}
++}
++
++
++static void hostapd_neighbor_copy_mld_report(struct hostapd_data *dst,
++					     struct hostapd_data *src)
++{
++	struct hostapd_neighbor_entry *own, *nr;
++
++	/* also drops a copy with a previous SSID of the link */
++	hostapd_neighbor_remove_mld_copies(dst, src->own_addr);
++
++	own = hostapd_neighbor_get(src, src->own_addr, NULL);
++	if (!own || !own->nr)
++		return;
++
++	if (hostapd_neighbor_set(dst, own->bssid, &own->ssid, own->nr,
++				 own->lci, own->civic, own->stationary,
++				 own->bss_parameters))
++		return;
++
++	nr = hostapd_neighbor_get(dst, own->bssid, &own->ssid);
++	if (!nr)
++		return;
++
++	nr->mld_link = true;
++	nr->lci_date = own->lci_date;
++}
++
++
++static bool hostapd_neighbor_in_mld(struct hostapd_data *hapd)
++{
++	/* link.next is NULL for a BSS that has not joined the AP MLD yet or
++	 * that hostapd_mld_remove_link() unlinked (dl_list_del()) */
++	return hapd->conf->mld_ap && hapd->mld && hapd->link.next;
++}
++
++
++void hostapd_neighbor_sync_mld_reports(struct hostapd_data *hapd)
++{
++	struct hostapd_data *link_bss;
++
++	if (!hostapd_neighbor_in_mld(hapd))
++		return;
++
++	for_each_mld_link(link_bss, hapd) {
++		if (link_bss == hapd)
++			continue;
++
++		hostapd_neighbor_copy_mld_report(link_bss, hapd);
++		hostapd_neighbor_copy_mld_report(hapd, link_bss);
++	}
++}
++
++
++void hostapd_neighbor_remove_mld_reports(struct hostapd_data *hapd)
++{
++	struct hostapd_data *link_bss;
++
++	if (!hostapd_neighbor_in_mld(hapd))
++		return;
++
++	for_each_mld_link(link_bss, hapd) {
++		if (link_bss != hapd)
++			hostapd_neighbor_remove_mld_copies(link_bss,
++							   hapd->own_addr);
++	}
++
++	hostapd_neighbor_remove_mld_copies(hapd, NULL);
++}
++
++
++bool hostapd_neighbor_is_mld_link(struct hostapd_data *hapd, const u8 *bssid)
++{
++	struct hostapd_data *link_bss;
++
++	if (!hostapd_neighbor_in_mld(hapd))
++		return false;
++
++	for_each_mld_link(link_bss, hapd) {
++		if (link_bss != hapd &&
++		    ether_addr_equal(link_bss->own_addr, bssid))
++			return true;
++	}
++
++	return false;
++}
++
++#endif /* CONFIG_IEEE80211BE */
++
++
+ static struct hostapd_neighbor_entry *
+ hostapd_neighbor_get_diff_short_ssid(struct hostapd_data *hapd, const u8 *bssid)
+ {
+diff --git a/src/ap/neighbor_db.h b/src/ap/neighbor_db.h
+index 53f7142..014a3eb 100644
+--- a/src/ap/neighbor_db.h
++++ b/src/ap/neighbor_db.h
+@@ -25,4 +25,25 @@ int hostapd_neighbor_remove(struct hostapd_data *hapd, const u8 *bssid,
+ 			    const struct wpa_ssid_value *ssid);
+ void hostapd_free_neighbor_db(struct hostapd_data *hapd);
+ 
++#ifdef CONFIG_IEEE80211BE
++void hostapd_neighbor_sync_mld_reports(struct hostapd_data *hapd);
++void hostapd_neighbor_remove_mld_reports(struct hostapd_data *hapd);
++bool hostapd_neighbor_is_mld_link(struct hostapd_data *hapd, const u8 *bssid);
++#else /* CONFIG_IEEE80211BE */
++static inline void hostapd_neighbor_sync_mld_reports(struct hostapd_data *hapd)
++{
++}
++
++static inline void
++hostapd_neighbor_remove_mld_reports(struct hostapd_data *hapd)
++{
++}
++
++static inline bool hostapd_neighbor_is_mld_link(struct hostapd_data *hapd,
++						const u8 *bssid)
++{
++	return false;
++}
++#endif /* CONFIG_IEEE80211BE */
++
+ #endif /* NEIGHBOR_DB_H */
+diff --git a/src/ap/rrm.c b/src/ap/rrm.c
+index 47691ab..9e04ea7 100644
+--- a/src/ap/rrm.c
++++ b/src/ap/rrm.c
+@@ -208,6 +208,10 @@ static void hostapd_send_nei_report_resp(struct hostapd_data *hapd,
+ 	struct hostapd_neighbor_entry *nr;
+ 	struct wpabuf *buf;
+ 	u8 *msmt_token;
++	/* A non-AP MLD finds the other affiliated APs of the AP MLD in the
++	 * Basic Multi-Link and Reduced Neighbor Report elements; they are not
++	 * BSSs to transition to */
++	bool mld_sta = ap_sta_is_mld(hapd, ap_get_sta(hapd, addr));
+ 
+ 	/*
+ 	 * The number and length of the Neighbor Report elements in a Neighbor
+@@ -232,6 +236,9 @@ static void hostapd_send_nei_report_resp(struct hostapd_data *hapd,
+ 		     os_memcmp(ssid->ssid, nr->ssid.ssid, ssid->ssid_len) != 0))
+ 			continue;
+ 
++		if (mld_sta && nr->mld_link)
++			continue;
++
+ 		/* Only include a measurement report for our own BSSID if the
+ 		 * Measurement Type is LCI or Location Civic based on what
+ 		 * IEEE Std 802.11-2024, 11.10.10.3 seems to imply. */
+diff --git a/src/ap/ubus.c b/src/ap/ubus.c
+index 61aa08b..bd0f48f 100644
+--- a/src/ap/ubus.c
++++ b/src/ap/ubus.c
+@@ -2171,6 +2171,10 @@ restart:
+ 		if (!memcmp(nr->bssid, hapd->own_addr, ETH_ALEN))
+ 			continue;
+ 
++		/* the other links of the AP MLD stay, see neighbor_db.c */
++		if (nr->mld_link)
++			continue;
++
+ 		hostapd_neighbor_remove(hapd, nr->bssid, &nr->ssid);
+ 		goto restart;
+ 	}
+@@ -2215,6 +2219,13 @@ hostapd_rrm_nr_set_list(struct hostapd_data *hapd, struct blob_attr *list)
+ 			goto invalid_free;
+ 		}
+ 
++		/* The entry of another link of the AP MLD follows the own
++		 * report of that link */
++		if (hostapd_neighbor_is_mld_link(hapd, bssid)) {
++			wpabuf_free(data);
++			continue;
++		}
++
+ 		/* SSID */
+ 		s = blobmsg_get_string(tb[1]);
+ 		if (strlen(s) == 0) {

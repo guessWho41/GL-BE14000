@@ -1,0 +1,157 @@
+Subject: [PATCH] WNM: answer a BSS Transition Management Query with candidates
+
+Without a ubus subscriber that answers it (usteer), a BSS Transition
+Management Query gets a BSS Transition Management Request with an empty
+candidate list (Request Mode 0), whatever the neighbor DB holds.
+
+Answer it with a Preferred Candidate List Included request that lists the
+neighbor DB entries with the SSID of the BSS, except for the own BSS. With
+the neighbor DB of an affiliated AP of an AP MLD holding the other links
+(999-mld-1), a station on a single link gets the other links as candidates.
+A non-AP MLD does not get the other links of its own AP MLD.
+
+Each candidate without a BSS Transition Candidate Preference subelement gets
+one with preference 255: the AP has no reason to rank the candidates, the
+station chooses by its own measurements. A preference that an entry carries
+already (from rrm_nr_set) is kept. The validity interval is about 10
+seconds, as usteer uses. Entries that do not fit into the maximum MMPDU
+size are left out.
+
+Without such entries, or for an unknown station, the reply is unchanged.
+
+---
+diff --git a/src/ap/wnm_ap.c b/src/ap/wnm_ap.c
+index 35d07dd..216e08c 100644
+--- a/src/ap/wnm_ap.c
++++ b/src/ap/wnm_ap.c
+@@ -379,6 +379,99 @@ static void ieee802_11_rx_wnmsleep_req(struct hostapd_data *hapd,
+ }
+ 
+ 
++static int wnm_bss_tm_req_tx(struct hostapd_data *hapd, struct sta_info *sta,
++			     u8 req_mode, int disassoc_timer, u8 valid_int,
++			     const u8 *bss_term_dur, u8 dialog_token,
++			     const char *url, const u8 *nei_rep,
++			     size_t nei_rep_len, const u8 *mbo_attrs,
++			     size_t mbo_len);
++
++/* The candidates of a response to a query share one preference: the AP has no
++ * reason to rank them, and the station chooses by its own measurements */
++#define WNM_QUERY_CANDIDATE_PREFERENCE 255
++
++/* BSSID, BSSID Information, Operating Class, Channel Number, PHY Type */
++#define WNM_NEIGHBOR_REPORT_FIXED_LEN (ETH_ALEN + 4 + 1 + 1 + 1)
++
++
++static bool wnm_nr_has_candidate_pref(const struct wpabuf *nr)
++{
++	const u8 *pos = wpabuf_head_u8(nr) + WNM_NEIGHBOR_REPORT_FIXED_LEN;
++	const u8 *end = wpabuf_head_u8(nr) + wpabuf_len(nr);
++
++	while (end - pos >= 2 && end - pos >= 2 + pos[1]) {
++		if (pos[0] == WNM_NEIGHBOR_BSS_TRANSITION_CANDIDATE)
++			return true;
++		pos += 2 + pos[1];
++	}
++
++	return false;
++}
++
++
++/*
++ * Build the BSS Transition Candidate List Entries of a response to a query
++ * from the neighbor DB: the neighbors with the SSID of the BSS, which include
++ * the other affiliated APs of an AP MLD, except for a non-AP MLD.
++ */
++static size_t wnm_query_candidate_list(struct hostapd_data *hapd,
++				       struct sta_info *sta, u8 *buf,
++				       size_t buf_len)
++{
++	const struct hostapd_ssid *ssid = &hapd->conf->ssid;
++	bool mld_sta = ap_sta_is_mld(hapd, sta);
++	struct hostapd_neighbor_entry *nr;
++	u8 *pos = buf, *end = buf + buf_len;
++
++	dl_list_for_each(nr, &hapd->nr_db, struct hostapd_neighbor_entry,
++			 list) {
++		bool pref;
++		size_t len;
++
++		if (!nr->nr || wpabuf_len(nr->nr) < WNM_NEIGHBOR_REPORT_FIXED_LEN)
++			continue;
++
++		if (ether_addr_equal(nr->bssid, hapd->own_addr) ||
++		    (mld_sta && nr->mld_link))
++			continue;
++
++		if (nr->ssid.ssid_len != ssid->ssid_len ||
++		    os_memcmp(nr->ssid.ssid, ssid->ssid, ssid->ssid_len) != 0)
++			continue;
++
++		pref = wnm_nr_has_candidate_pref(nr->nr);
++		len = wpabuf_len(nr->nr) + (pref ? 0 : 3);
++		if (len > 255 || (size_t) (end - pos) < 2 + len)
++			continue;
++
++		*pos++ = WLAN_EID_NEIGHBOR_REPORT;
++		*pos++ = len;
++		os_memcpy(pos, wpabuf_head(nr->nr), wpabuf_len(nr->nr));
++		pos += wpabuf_len(nr->nr);
++
++		if (!pref) {
++			*pos++ = WNM_NEIGHBOR_BSS_TRANSITION_CANDIDATE;
++			*pos++ = 1;
++			*pos++ = WNM_QUERY_CANDIDATE_PREFERENCE;
++		}
++	}
++
++	return pos - buf;
++}
++
++
++/* About 10 seconds, as usteer uses for its requests */
++static u8 wnm_query_validity_interval(struct hostapd_data *hapd)
++{
++	int beacon_int = hapd->iconf->beacon_int;
++
++	if (beacon_int <= 0)
++		return 255;
++
++	return MAX(1, MIN(255, 10000 / beacon_int));
++}
++
++
+ static int ieee802_11_send_bss_trans_mgmt_request(struct hostapd_data *hapd,
+ 						  const u8 *addr,
+ 						  u8 dialog_token)
+@@ -390,11 +483,29 @@ static int ieee802_11_send_bss_trans_mgmt_request(struct hostapd_data *hapd,
+ 	u8 *pos;
+ 	int res;
+ 
++	sta = ap_get_sta(hapd, addr);
++
++	/* Answer with the candidates of the neighbor DB, where it has any.
++	 * The frame stays within the maximum MMPDU size with the 24 octet
++	 * header and the 7 octets of the fixed fields of the Action frame. */
++	if (sta) {
++		u8 cand[IEEE80211_MAX_MMPDU_SIZE - 64];
++		size_t cand_len;
++
++		cand_len = wnm_query_candidate_list(hapd, sta, cand,
++						    sizeof(cand));
++		if (cand_len)
++			return wnm_bss_tm_req_tx(
++				hapd, sta,
++				WNM_BSS_TM_REQ_PREF_CAND_LIST_INCLUDED, 0,
++				wnm_query_validity_interval(hapd), NULL,
++				dialog_token, NULL, cand, cand_len, NULL, 0);
++	}
++
+ 	mgmt = os_zalloc(sizeof(*mgmt));
+ 	if (mgmt == NULL)
+ 		return -1;
+ 
+-	sta = ap_get_sta(hapd, addr);
+ 	own_addr = wnm_ap_get_own_addr(hapd, sta);
+ 
+ 	os_memcpy(mgmt->da, addr, ETH_ALEN);
