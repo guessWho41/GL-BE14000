@@ -1,0 +1,68 @@
+Subject: [PATCH] wifi: mt76: mt7996: return the txqs that a reset took off the
+ schedule
+
+mt76_txq_schedule_list() skips the txqs of a phy in MT76_RESET without
+returning them, and mac80211 only schedules such a txq again when a new
+frame is queued for it. mt7996_mac_restart() even runs the scheduler of
+each phy right after setting MT76_RESET, so every txq with frames waiting
+leaves the schedule at a full reset, and those frames wait after the
+reset for the next frame of the same TID, which may never come.
+ieee80211_wake_queues() does not help: it only kicks the tx worker.
+
+Return the txqs of each phy when its MT76_RESET is cleared, in the full
+and in the L1 reset, as "wifi: mt76: keep skipped txqs scheduled while
+off-channel" (0616de4a) does when a phy goes back to its channel, and
+export mt76_txq_return_all() for that.
+
+This replaces "wifi: mt76: keep txqs scheduled while a reset or off-channel
+time skips them" (OddBlueDog), which returned each txq as it was skipped.
+0616de4a covers the off-channel part, and explains why a skipped txq must
+not be returned at once: with airtime fairness it goes back to the head
+of the schedule and ends the round before the other radios of the wiphy.
+---
+diff --git a/mt7996/mac.c b/mt7996/mac.c
+index 84ae212..2b3a718 100644
+--- a/mt7996/mac.c
++++ b/mt7996/mac.c
+@@ -2651,8 +2651,13 @@ mt7996_mac_restart(struct mt7996_dev *dev)
+ 
+ out:
+ 	/* reset done */
+-	mt7996_for_each_phy(dev, phy)
++	mt7996_for_each_phy(dev, phy) {
+ 		clear_bit(MT76_RESET, &phy->mt76->state);
++		/* the tx worker took the txqs of the phy off the schedule
++		 * during the reset
++		 */
++		mt76_txq_return_all(phy->mt76);
++	}
+ 
+ 	napi_enable(&dev->mt76.tx_napi);
+ 	local_bh_disable();
+@@ -3100,8 +3105,13 @@ void mt7996_mac_reset_work(struct work_struct *work)
+ 	__mt7996_npu_hw_init(dev);
+ 
+ 	clear_bit(MT76_MCU_RESET, &dev->mphy.state);
+-	mt7996_for_each_phy(dev, phy)
++	mt7996_for_each_phy(dev, phy) {
+ 		clear_bit(MT76_RESET, &phy->mt76->state);
++		/* the tx worker took the txqs of the phy off the schedule
++		 * during the reset
++		 */
++		mt76_txq_return_all(phy->mt76);
++	}
+ 
+ 	mt7996_mac_reset_napi_enable(dev);
+ 
+diff --git a/tx.c b/tx.c
+index 604f181..5c0f3d5 100644
+--- a/tx.c
++++ b/tx.c
+@@ -782,6 +782,7 @@ void mt76_txq_return_all(struct mt76_phy *phy)
+ 						   IEEE80211_IFACE_ITER_NORMAL,
+ 						   mt76_txq_return_vif, phy);
+ }
++EXPORT_SYMBOL_GPL(mt76_txq_return_all);
+ 
+ static bool
+ mt76_tx_ps_bufferable(struct sk_buff *skb)
