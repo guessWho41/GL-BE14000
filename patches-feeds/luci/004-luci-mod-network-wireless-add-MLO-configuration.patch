@@ -1,4 +1,4 @@
-From 3c305e76acea14b3c82ca3316caf9fed581c8f32 Mon Sep 17 00:00:00 2001
+From 70dcdbe9300cba25e22418ab4674cadafff9246f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 01:19:28 +0100
 Subject: [PATCH 2/2] luci-mod-network: wireless: add MLO configuration
@@ -25,7 +25,7 @@ wifi-scripts adapt per link.
  1 file changed, 213 insertions(+), 74 deletions(-)
 
 diff --git a/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js b/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
-index 69a9231..a2b6b36 100644
+index 00367c1..e90312d 100644
 --- a/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
 +++ b/modules/luci-mod-network/htdocs/luci-static/resources/view/network/wireless.js
 @@ -21,6 +21,42 @@ function count_changes(section_id) {
@@ -105,7 +105,7 @@ index 69a9231..a2b6b36 100644
  
 +	const mlo_links = radioNet.isMLO() ? radioNet.getWifiDeviceNames().map(radio_band_label).join(' + ') : null;
 +
- 	return L.itemlist(E('div'), [
+ 	return ui.itemlist(E('div'), [
  		is_mesh ? _('Mesh ID') : _('SSID'), (is_mesh ? radioNet.getMeshID() : radioNet.getSSID()) ?? '?',
  		_('Mode'),       mode,
 +		_('MLO links'),  mlo_links,
