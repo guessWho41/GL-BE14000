@@ -1,0 +1,63 @@
+Apply the mtk/ patch folders of hostapd and mac80211, as pesa1234's fork does
+(taken unchanged from pesa1234/openwrt 91905afb94511ddf16d813983dddd0ebcde1f6d0).
+Without this, scripts/patch-kernel.sh skips patches/mtk/ as a subdirectory.
+mac80211: mtk/ is applied right after subsys/. hostapd: mtk/ after all patches/.
+
+diff --git a/package/kernel/mac80211/Makefile b/package/kernel/mac80211/Makefile
+index 9bc4c183b4..5fe6b8c28e 100644
+--- a/package/kernel/mac80211/Makefile
++++ b/package/kernel/mac80211/Makefile
+@@ -344,6 +344,7 @@ define Build/Patch
+ 	$(if $(QUILT),rm -rf $(PKG_BUILD_DIR)/patches; mkdir -p $(PKG_BUILD_DIR)/patches)
+ 	$(call PatchDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/build,build/)
+ 	$(call PatchDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/subsys,subsys/)
++	$(call PatchDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/mtk,mtk/)
+ 	$(call PatchDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/ath,ath/)
+ 	$(call PatchDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/ath5k,ath5k/)
+ 	$(call PatchDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/ath9k,ath9k/)
+@@ -361,6 +362,7 @@ endef
+ define Quilt/Refresh/Package
+ 	$(call Quilt/RefreshDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/build,build/)
+ 	$(call Quilt/RefreshDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/subsys,subsys/)
++	$(call Quilt/RefreshDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/mtk,mtk/)
+ 	$(call Quilt/RefreshDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/ath,ath/)
+ 	$(call Quilt/RefreshDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/ath5k,ath5k/)
+ 	$(call Quilt/RefreshDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/ath9k,ath9k/)
+diff --git a/package/network/services/hostapd/Makefile b/package/network/services/hostapd/Makefile
+index 37cdf5a8d4..74bad57705 100644
+--- a/package/network/services/hostapd/Makefile
++++ b/package/network/services/hostapd/Makefile
+@@ -585,6 +585,33 @@ define Package/eapol-test-mbedtls
+   PROVIDES:=eapol-test
+ endef
+ 
++define Build/Patch/QuiltRoot
++	@mkdir -p "$(PKG_BUILD_DIR)/patches"
++	@for patch in $$$$( (cd "$(PATCH_DIR)" && if [ -f series ]; then sed -e 's,\\#.*,,g' series | grep -E '[a-zA-Z0-9]'; else ls | sort; fi) 2>/dev/null ); do \
++		[ -f "$(PATCH_DIR)/$$$$patch" ] || continue; \
++		cp "$(PATCH_DIR)/$$$$patch" "$(PKG_BUILD_DIR)/patches/"; \
++		echo "$$$$patch" >> "$(PKG_BUILD_DIR)/patches/series"; \
++	done
++endef
++
++define Build/Patch
++	$(if $(QUILT),rm -rf $(PKG_BUILD_DIR)/patches; mkdir -p $(PKG_BUILD_DIR)/patches)
++	$(if $(QUILT),$(Build/Patch/QuiltRoot),$(call PatchDir,$(PKG_BUILD_DIR),$(PATCH_DIR),))
++	$(call PatchDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/mtk,mtk/)
++	$(if $(QUILT),touch $(PKG_BUILD_DIR)/.quilt_used)
++endef
++
++define Quilt/Refresh/Package
++	$(call Quilt/RefreshDir,$(PKG_BUILD_DIR),$(PATCH_DIR))
++	$(call Quilt/RefreshDir,$(PKG_BUILD_DIR),$(PATCH_DIR)/mtk,mtk/)
++	@if [ -f "$(PKG_BUILD_DIR)/patches/series" ]; then \
++		grep '^mtk/' "$(PKG_BUILD_DIR)/patches/series" | awk '{print $$$$1}' | while read -r patch; do \
++			base="$$$$(basename "$$$$patch")"; \
++			rm -f "$(PATCH_DIR)/$$$$base"; \
++		done; \
++	fi
++endef
++
+ 
+ ifneq ($(wildcard $(PKG_BUILD_DIR)/.config_*),$(subst .configured_,.config_,$(STAMP_CONFIGURED)))
+   define Build/Configure/rebuild
