@@ -38,11 +38,11 @@ on:
       config_file:
         description: "Config file to build with"
         required: false
-        default: be14000.config
+        default: gl-be14000.config
         type: choice
         options:
-          - be14000.config
-          - be14000_testing.config
+          - gl-be14000.config
+          - gl-be14000_testing.config
       testing_kernel:
         description: "Build with testing kernel"
         required: false
