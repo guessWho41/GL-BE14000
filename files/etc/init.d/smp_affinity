@@ -17,6 +17,11 @@ USE_PROCD=1
 #             1: Wi-Fi interfaces on all CPUs
 #             2: bridge ports on CPU0, WAN, VPN tunnels and PPP devices
 #                on the other CPUs, Wi-Fi on all CPUs
+#   rss_ring0 which Ethernet RX rings get the flows that RSS spreads (needs
+#             ethtool)
+#             1 (default): rings 0-3, so CPU0-3
+#             0: rings 1-3, so CPU1-3. Ring 0 and CPU0 keep only what RSS
+#                doesn't spread, such as PPPoE
 #
 # /etc/hotplug.d/net/30-smp-rps sets RPS on devices created later (a VPN
 # tunnel at each start, a PPP device at each connection, Wi-Fi interfaces
@@ -27,6 +32,10 @@ STARTUP_DELAY=30
 STARTUP_MARKER=/tmp/smp_affinity.done
 # Exists while new network devices need RPS set, for 30-smp-rps
 RPS_MARKER=/tmp/smp_affinity.rps
+# Exists while ring 0 is out of the RSS table
+RSS_MARKER=/tmp/smp_affinity.rss
+# Any port of the frame engine will do: they share one RSS table
+RSS_DEV=eth1
 
 # CPU for each IRQ: a GIC hardware IRQ number, or name:<last column of
 # /proc/interrupts>. Entries the running kernel does not have are skipped.
@@ -49,6 +58,7 @@ name:mt7996e 3
 extra_command "run_deferred" "Run the delayed boot-time setup"
 extra_command "rps_apply" "Set RPS again on every network device"
 extra_command "rps_dev" "Set RPS on a network device created after the setup"
+extra_command "rss_apply" "Set the RSS table again after an Ethernet restart"
 
 log() {
 	logger -t smp_affinity -p "daemon.${2:-notice}" "$1"
@@ -272,6 +282,48 @@ set_rps() {
 	return 0
 }
 
+# Puts ring 0 in the RSS table (1) or takes it out (0), logging only changes
+set_rss() {
+	local want="$1" cur
+
+	rm -f "$RSS_MARKER"
+	if ! command -v ethtool >/dev/null; then
+		# The driver starts with ring 0 in the table
+		[ "$want" = 0 ] && log "rss_ring0 needs ethtool, which is not installed" err
+		return 0
+	fi
+	[ "$want" = 0 ] && : > "$RSS_MARKER"
+
+	# 1 with ring 0 in the table, 0 without, empty without the four RSS rings
+	cur=$(ethtool -x "$RSS_DEV" 2>/dev/null | awk '
+		/ with 4 RX ring/ { rss = 1 }
+		$1 ~ /^[0-9]+:$/ {
+			rows = 1
+			for (i = 2; i <= NF; i++)
+				if ($i == "0")
+					ring0 = 1
+		}
+		END { if (rss && rows) print ring0 + 0 }
+	')
+	if [ -z "$cur" ]; then
+		[ "$want" = 0 ] && log "No RSS table with 4 rings on $RSS_DEV" err
+		return 0
+	fi
+	[ "$cur" = "$want" ] && return 0
+
+	if [ "$want" = 0 ]; then
+		set -- weight 0 1 1 1
+	else
+		set -- equal 4
+	fi
+	if ethtool -X "$RSS_DEV" "$@"; then
+		log "RSS table set to rings $((1 - want))-3"
+	else
+		log "Failed to set the RSS table of $RSS_DEV" err
+	fi
+	return 0
+}
+
 supported_board() {
 	[ "$(board_name)" = glinet,gl-be14000 ]
 }
@@ -292,7 +344,7 @@ rps_owned() {
 }
 
 run_setup() {
-	local enabled
+	local enabled rss_ring0
 
 	# set_rps creates it again when it is needed
 	rm -f "$RPS_MARKER"
@@ -302,10 +354,14 @@ run_setup() {
 
 	if [ "$enabled" != 1 ]; then
 		log "Disabled in /etc/config/smp"
+		# Undo rss_ring0 0, which would leave CPU0 out for no reason
+		[ -f "$RSS_MARKER" ] && set_rss 1
 	elif ! supported_board; then
 		log "No IRQ layout for board $(board_name)"
 	else
 		pin_irqs
+		config_get_bool rss_ring0 settings rss_ring0 1
+		set_rss "$rss_ring0"
 
 		if netifd_steers; then
 			# netifd places RPS away from the CPUs that take the
@@ -341,6 +397,14 @@ rps_dev() {
 	config_load smp
 	rps_prepare
 	get_rps_mask "$1" && rps_write "$1" "$mask"
+	return 0
+}
+
+# Called by /usr/libexec/platform/packet-steering.sh on every network,
+# firewall or interface event: the driver puts ring 0 back in the RSS table
+# whenever it starts its DMA again (after a reset, or with all ports down)
+rss_apply() {
+	[ -f "$RSS_MARKER" ] && set_rss 0
 	return 0
 }
 
