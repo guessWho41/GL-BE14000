@@ -1,3 +1,4 @@
 config smp 'settings'
 	option enabled '0'
 	option rps_type '0'
+	option rss_ring0 '1'
