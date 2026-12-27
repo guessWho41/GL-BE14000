@@ -4,8 +4,10 @@
 START=99
 USE_PROCD=1
 
-# IRQ affinity and RPS for the GL.iNet GL-BE14000, after the gl-be14000
-# profile of advanced_setup in pesa1234's OpenWrt fork.
+# IRQ affinity and RPS for the GL.iNet GL-BE14000. The IRQ layout follows
+# the gl_mt6000 profile of advanced_setup in pesa1234's OpenWrt fork: one
+# Ethernet RX ring per CPU, Ethernet TX on CPU1, and the two Wi-Fi IRQs on
+# CPU2 and CPU3.
 #
 # /etc/config/smp, section 'settings' (all options optional):
 #   enabled   1 (default): pin the IRQs and set RPS, 0: do nothing
