@@ -23,6 +23,8 @@ USE_PROCD=1
 
 STARTUP_DELAY=30
 STARTUP_MARKER=/tmp/smp_affinity.done
+# Exists while new network devices need RPS set, for 30-smp-rps
+RPS_MARKER=/tmp/smp_affinity.rps
 
 # CPU for each IRQ: a GIC hardware IRQ number, or name:<last column of
 # /proc/interrupts>. Entries the running kernel does not have are skipped.
@@ -175,13 +177,16 @@ clear_vpn_rps() {
 # Sets rps_type, all, wan_devs and bridge_devs for get_rps_mask.
 # /etc/config/smp has to be loaded already.
 rps_prepare() {
-	local port base
+	local port base online
 
 	config_get rps_type settings rps_type 0
-
-	all=$(( (1 << $(grep -c '^processor' /proc/cpuinfo)) - 1 ))
 	wan_devs=""
 	bridge_devs=""
+	[ "$rps_type" = 0 ] && return 0
+
+	# "0-3": every CPU up to the last one
+	read -r online < /sys/devices/system/cpu/online
+	all=$(( (2 << ${online##*[-,]}) - 1 ))
 	[ "$rps_type" = 2 ] || return 0
 
 	. /lib/functions/network.sh
@@ -244,10 +249,6 @@ rps_write() {
 	for rxq in /sys/class/net/"$dev"/queues/rx-*/rps_cpus; do
 		[ -e "$rxq" ] || continue
 		read -r cur < "$rxq"
-		# The kernel puts a comma between each 32 CPUs
-		case "$cur" in
-		*,*) cur=$(echo "$cur" | tr -d ',') ;;
-		esac
 		[ $(( 0x${cur:-0} )) -eq "$mask" ] && continue
 		printf '%x\n' "$mask" > "$rxq" && changed=1
 	done
@@ -259,10 +260,23 @@ set_rps() {
 	local rps_type all wan_devs bridge_devs dev mask
 
 	rps_prepare
+	[ "$rps_type" = 0 ] || : > "$RPS_MARKER"
 	for dev in /sys/class/net/*; do
 		dev=${dev##*/}
 		get_rps_mask "$dev" && rps_write "$dev" "$mask"
 	done
+	# Not the status of the last device: rps_apply passes it on, and
+	# packet-steering.sh would let netifd reset RPS
+	return 0
+}
+
+supported_board() {
+	[ "$(board_name)" = glinet,gl-be14000 ]
+}
+
+# netifd's packet steering is on unless it is set to 0
+netifd_steers() {
+	[ "$(uci -q get network.globals.packet_steering)" != 0 ]
 }
 
 # True when this script sets RPS: enabled, on this board, with netifd's
@@ -272,50 +286,44 @@ rps_owned() {
 
 	config_load smp
 	config_get_bool enabled settings enabled 1
-	[ "$enabled" = 1 ] || return 1
-	[ "$(board_name)" = glinet,gl-be14000 ] || return 1
-	[ "$(uci -q get network.globals.packet_steering)" = 0 ]
+	[ "$enabled" = 1 ] && supported_board && ! netifd_steers
 }
 
 run_setup() {
-	local enabled packet_steering board
+	local enabled
+
+	# set_rps creates it again when it is needed
+	rm -f "$RPS_MARKER"
 
 	config_load smp
 	config_get_bool enabled settings enabled 1
 
 	if [ "$enabled" != 1 ]; then
 		log "Disabled in /etc/config/smp"
+	elif ! supported_board; then
+		log "No IRQ layout for board $(board_name)"
 	else
-		board=$(board_name)
-		case "$board" in
-		glinet,gl-be14000)
-			pin_irqs
+		pin_irqs
 
-			packet_steering=$(uci -q get network.globals.packet_steering)
-			if [ "${packet_steering:-1}" = 0 ]; then
-				set_rps
-			else
-				# netifd places RPS away from the CPUs that take the
-				# receive IRQs, so it has to see the new layout
-				log "RPS is left to netifd's packet steering"
-				clear_vpn_rps
-				/etc/init.d/packet_steering reload
-			fi
-			;;
-		*)
-			log "No IRQ layout for board $board"
-			;;
-		esac
+		if netifd_steers; then
+			# netifd places RPS away from the CPUs that take the
+			# receive IRQs, so it has to see the new layout
+			log "RPS is left to netifd's packet steering"
+			clear_vpn_rps
+			/etc/init.d/packet_steering reload
+		else
+			set_rps
+		fi
 	fi
 
 	# Also when disabled, so that a later reload runs at once
-	touch "$STARTUP_MARKER"
+	: > "$STARTUP_MARKER"
 }
 
 # Called by /usr/libexec/platform/packet-steering.sh on every network,
 # firewall or interface event; fails when netifd should set RPS instead
 rps_apply() {
-	rps_owned || return 1
+	enabled && rps_owned || return 1
 	# The boot-time run sets it the first time
 	[ -f "$STARTUP_MARKER" ] || return 0
 	set_rps
@@ -326,9 +334,9 @@ rps_dev() {
 	local rps_type all wan_devs bridge_devs mask
 
 	[ -n "$1" ] && [ -d "/sys/class/net/$1" ] || return 0
-	[ -f "$STARTUP_MARKER" ] || return 0
-	rps_owned || return 0
+	[ -f "$RPS_MARKER" ] || return 0
 
+	config_load smp
 	rps_prepare
 	get_rps_mask "$1" && rps_write "$1" "$mask"
 	return 0
