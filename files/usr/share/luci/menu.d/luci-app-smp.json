@@ -1,7 +1,15 @@
 {
-	"admin/network/smp": {
-		"title": "SMP affinity",
+	"admin/network/hardware": {
+		"title": "Hardware",
 		"order": 65,
+		"action": {
+			"type": "firstchild"
+		}
+	},
+
+	"admin/network/hardware/smp": {
+		"title": "SMP affinity",
+		"order": 10,
 		"action": {
 			"type": "view",
 			"path": "network/smp"

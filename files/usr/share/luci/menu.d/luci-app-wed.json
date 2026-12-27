@@ -1,0 +1,14 @@
+{
+	"admin/network/hardware/wed": {
+		"title": "Wi-Fi offloading (WED)",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "network/wed"
+		},
+		"depends": {
+			"acl": [ "luci-app-wed" ],
+			"fs": { "/etc/modules.d/mt7996e": "file" }
+		}
+	}
+}
