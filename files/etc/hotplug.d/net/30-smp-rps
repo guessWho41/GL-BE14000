@@ -1,11 +1,14 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
 # smp_affinity sets RPS when its boot-time setup runs. A device created
 # afterwards, such as a VPN tunnel at each start, a PPP device at each
 # connection or the Wi-Fi interfaces after a wifi reload, starts with RPS
 # off: give it what smp_affinity gives its kind.
 
 [ "$ACTION" = add ] || exit 0
-[ -f /tmp/smp_affinity.done ] || exit 0
+# Only there while a mode that turns RPS on is in use
+[ -f /tmp/smp_affinity.rps ] || exit 0
 
 # hotplug-call runs each script in a subshell: exec saves a process
 exec /etc/init.d/smp_affinity rps_dev "$DEVICENAME"
