@@ -1,0 +1,25 @@
+{
+	"luci-app-wed": {
+		"description": "Grant access to the Wireless Ethernet Dispatch setting",
+		"read": {
+			"file": {
+				"/etc/modules.conf": [ "read" ],
+				"/etc/modules.d/mt7996e": [ "read" ],
+				"/sys/module/mt7996e/parameters/wed_enable": [ "read" ],
+				"/bin/grep mt7996e /proc/interrupts": [ "exec" ]
+			},
+			"ubus": {
+				"file": [ "read", "exec" ]
+			},
+			"uci": [ "firewall" ]
+		},
+		"write": {
+			"file": {
+				"/etc/modules.conf": [ "write" ]
+			},
+			"ubus": {
+				"file": [ "write" ]
+			}
+		}
+	}
+}
