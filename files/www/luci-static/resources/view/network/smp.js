@@ -14,8 +14,7 @@ return view.extend({
 	render() {
 		let m, s, o;
 
-		const steering = uci.get('network', 'globals', 'packet_steering');
-		const netifd_steers = (steering != null ? steering : '1') !== '0';
+		const netifdSteers = uci.get('network', 'globals', 'packet_steering') !== '0';
 
 		m = new form.Map('smp', _('SMP affinity'),
 			_('Pins the Ethernet and Wi-Fi interrupts of the GL-BE14000 to fixed CPU cores and sets Receive Packet Steering (RPS) on its network devices. The setup runs 30 seconds after boot.'));
@@ -29,7 +28,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.option(form.ListValue, 'rps_type', _('RPS mode'),
-			netifd_steers
+			netifdSteers
 				? _('Not in use: <em>Packet Steering</em> is on in the global network options, so netifd sets RPS. Set it to <em>Disabled</em> to use these modes.')
 				: _('Used because <em>Packet Steering</em> is disabled in the global network options.'));
 		o.value('0', _('Off: RPS off on every interface'));
