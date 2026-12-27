@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
 # /etc/init.d/packet_steering runs this in place of
 # /usr/libexec/network/packet-steering.uc, at boot and on every network,
 # firewall or interface event, with network.globals.packet_steering in $1.
@@ -7,7 +9,7 @@
 # it knows, which would undo the RPS smp_affinity sets. While smp_affinity
 # sets RPS, let it set it again instead; otherwise run the generic script.
 
-if [ "$1" = 0 ] && /etc/init.d/smp_affinity enabled; then
+if [ "$1" = 0 ] && [ "$(uci -q get smp.settings.enabled)" != 0 ]; then
 	/etc/init.d/smp_affinity rps_apply && exit 0
 fi
 
