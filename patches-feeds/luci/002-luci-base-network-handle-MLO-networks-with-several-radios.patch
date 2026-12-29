@@ -1,4 +1,4 @@
-From bb6aa7ad89008853ee2dbb85ebe5eb142f8d3d03 Mon Sep 17 00:00:00 2001
+From 2d1b3236c61a0f23ee8e2424c4e4e0eb48ac68d3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 14 Dec 2026 01:19:28 +0100
 Subject: [PATCH 1/2] luci-base: network: handle MLO networks with several
@@ -21,7 +21,7 @@ WifiDevice.getMLOWifiNetworks().
  1 file changed, 115 insertions(+), 17 deletions(-)
 
 diff --git a/modules/luci-base/htdocs/luci-static/resources/network.js b/modules/luci-base/htdocs/luci-static/resources/network.js
-index 0f5f8f7..474e266 100644
+index 1e7a85df..68276970 100644
 --- a/modules/luci-base/htdocs/luci-static/resources/network.js
 +++ b/modules/luci-base/htdocs/luci-static/resources/network.js
 @@ -142,11 +142,38 @@ function getProtocolHandlers() {
@@ -153,7 +153,7 @@ index 0f5f8f7..474e266 100644
  			/* XXX: need to add a named section (wifinet#) here */
  			const sid = uci.add('wireless', 'wifi-iface');
  			for (let key in options)
-@@ -3750,7 +3788,7 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
+@@ -3734,7 +3772,7 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
  		return Network.prototype.getWifiNetwork(network).then(L.bind(function(networkInstance) {
  			const uciWifiIface = (networkInstance.sid ? uci.get('wireless', networkInstance.sid) : null);
  
@@ -162,7 +162,7 @@ index 0f5f8f7..474e266 100644
  				return Promise.reject();
  
  			return networkInstance;
-@@ -3760,6 +3798,11 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
+@@ -3744,6 +3782,11 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
  	/**
  	 * Get all wireless networks associated with this wireless radio device.
  	 *
@@ -174,7 +174,7 @@ index 0f5f8f7..474e266 100644
  	 * @returns {Promise<Array<LuCI.network.WifiNetwork>>}
  	 * Returns a promise resolving to an array of `Network.WifiNetwork`
  	 * instances representing the wireless networks associated with this
-@@ -3777,6 +3820,22 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
+@@ -3761,6 +3804,22 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
  		}, this));
  	},
  
@@ -197,7 +197,7 @@ index 0f5f8f7..474e266 100644
  	/**
  	 * Adds a new wireless network associated with this radio device to the
  	 * configuration and sets its options to the provided values.
-@@ -3827,7 +3886,7 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
+@@ -3811,7 +3870,7 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
  				sid = getWifiSidByIfname(network);
  		}
  
@@ -206,7 +206,7 @@ index 0f5f8f7..474e266 100644
  			return Promise.resolve(false);
  
  		uci.remove('wireless', sid);
-@@ -4038,12 +4097,51 @@ WifiNetwork = baseclass.extend(/** @lends LuCI.network.WifiNetwork.prototype */
+@@ -4022,12 +4081,51 @@ WifiNetwork = baseclass.extend(/** @lends LuCI.network.WifiNetwork.prototype */
  	/**
  	 * Get the name of the corresponding WiFi radio device.
  	 *
