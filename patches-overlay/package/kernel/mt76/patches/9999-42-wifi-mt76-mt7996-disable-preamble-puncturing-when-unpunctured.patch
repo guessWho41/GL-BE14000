@@ -1,0 +1,57 @@
+From 4a04970dadc332d9d36c0cdb7fb706f5dda4acea Mon Sep 17 00:00:00 2001
+From: misaki-qwq <56309699+misaki-qwq@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 10:45:55 +0800
+Subject: [PATCH] wifi: mt76: mt7996: disable preamble puncturing when channel
+ is unpunctured
+
+Commit 46ed43b905d5 ("wifi: mt76: mt7996: pass the puncturing bitmap to
+the firmware") unconditionally sends UNI_CMD_PP_EN_CTRL with
+force_bitmap_ctrl = 2 (forced user mode) on 5/6 GHz channel setup even
+when chandef->punctured is 0.
+
+On MT7996 (tested with WM firmware 20260721003035), setting
+force_bitmap_ctrl = 2 on a clean unpunctured 160 MHz channel enables the
+hardware preamble puncturing / MU-PP path in firmware. Under concurrent
+multi-client downlink traffic with DL OFDMA enabled, multi-user MPDU
+success drops sharply and all clients on the band lock at MCS 2.
+
+Only set force_bitmap_ctrl = 2 when chandef->punctured is non-zero, and
+pass 0 (disabled) on unpunctured channels.
+
+Tested on Gemtek XR1710G (Airoha AN7581 + MT7996E, Linux 6.18.66, 5 GHz
+ch 48 / 160 MHz, 2x EHT160 + 1x HE80 clients, DL OFDMA enabled, with
+#1220 patched identically across all phases):
+- force_bitmap_ctrl = 0: no MCS 2 lock across concurrent 3-STA bursts
+  (+120.1k MPDUs, +1,877 MU MPDUs) and three consecutive iperf3 -R -P 4
+  runs (12.95 GB total, 1.27-1.43 Gbits/sec avg, 1.62 Gbits/sec peak,
+  0 TCP retransmits, +2,726 MU MPDUs, +19 MU-BF).
+- force_bitmap_ctrl = 2 on the same boot: all three clients stayed
+  locked at MCS 2 (432.3 / 432.3 / 216.1 Mbit/s) with MU MPDU success
+  at 36.9% (+863 / +2,339).
+- Switching back to force_bitmap_ctrl = 0 on the same 160 MHz channel
+  immediately recovered all clients to MCS 7-11 without changing
+  bandwidth.
+
+Fixes: 46ed43b905d5 ("wifi: mt76: mt7996: pass the puncturing bitmap to the firmware")
+Link: https://github.com/openwrt/mt76/issues/1204
+Signed-off-by: misaki-qwq <56309699+misaki-qwq@users.noreply.github.com>
+---
+ mt7996/mcu.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/mt7996/mcu.c b/mt7996/mcu.c
+index 73d107db..037aac1b 100644
+--- a/mt7996/mcu.c
++++ b/mt7996/mcu.c
+@@ -4845,7 +4845,7 @@ int mt7996_mcu_set_punct(struct mt7996_phy *phy)
+ 		.len = cpu_to_le16(sizeof(req) - 4),
+ 		.mgmt_mode = 1,
+ 		.band_idx = phy->mt76->band_idx,
+-		.force_bitmap_ctrl = 2,
++		.force_bitmap_ctrl = chandef->punctured ? 2 : 0,
+ 		.bitmap = cpu_to_le16(chandef->punctured),
+ 	};
+ 
+-- 
+2.43.0
+
