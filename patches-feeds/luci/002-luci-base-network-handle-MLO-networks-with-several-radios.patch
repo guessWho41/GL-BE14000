@@ -1,46 +1,36 @@
-From 2d1b3236c61a0f23ee8e2424c4e4e0eb48ac68d3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Mon, 14 Dec 2026 01:19:28 +0100
+Date: Thu, 31 Dec 2026 15:40:00 +0100
 Subject: [PATCH 1/2] luci-base: network: handle MLO networks with several
  radios
 
 An MLO network (option mlo 1) lists every radio it has a link on in the
-device option of its wifi-iface, as a uci list or space separated. The
-network.js helpers assumed a single radio name there: such a network got
-no network ID, or one like "radio1 radio2.network1", and was missing from
-the radios it has a link on.
+device option of its wifi-iface. network.js keeps it under the first one,
+the primary radio, and does not tell about the others.
 
-Treat the first radio of the list as the primary one: derive the network
-ID from it, list the network under it and prefer its runtime state. Let
-WifiDevice.getWifiNetwork() and deleteWifiNetwork() accept a network
-with a link on the radio, accept a list of radios in addWifiNetwork(),
-and add WifiNetwork.getWifiDeviceNames(), WifiNetwork.isMLO() and
+Prefer the runtime state of the primary radio. Let
+WifiDevice.getWifiNetwork() and deleteWifiNetwork() accept a network with
+a link on the radio, accept a list of radios in addWifiNetwork(), and add
+WifiNetwork.getWifiDeviceNames(), WifiNetwork.isMLO() and
 WifiDevice.getMLOWifiNetworks().
 ---
- .../htdocs/luci-static/resources/network.js   | 132 +++++++++++++++---
- 1 file changed, 115 insertions(+), 17 deletions(-)
+ .../htdocs/luci-static/resources/network.js        | 108 +++++++++++++++++++--
+ 1 file changed, 99 insertions(+), 9 deletions(-)
 
 diff --git a/modules/luci-base/htdocs/luci-static/resources/network.js b/modules/luci-base/htdocs/luci-static/resources/network.js
-index 1e7a85df..68276970 100644
+index ae558db4..df5bac16 100644
 --- a/modules/luci-base/htdocs/luci-static/resources/network.js
 +++ b/modules/luci-base/htdocs/luci-static/resources/network.js
-@@ -142,11 +142,38 @@ function getProtocolHandlers() {
+@@ -142,11 +142,32 @@ function getProtocolHandlers() {
  	});
  }
  
 +/*
-+ * A wifi-iface section names its radio in "device". An MLO network (an AP MLD
-+ * or MLD station, "option mlo 1") names every radio it has a link on, either
-+ * as a uci list or as a space separated option. The first radio is the
-+ * primary one: LuCI derives the network ID ("radio#.network#") from it and
-+ * lists the network under it.
++ * All radios a wifi-iface section names in "device": one for a regular
++ * network, one per link for an MLO network ("option mlo 1"). The first one is
++ * the primary radio, see wifiRadioOf().
 + */
 +function getWifiIfaceRadios(s) {
-+	return L.toArray(s?.device).filter(function(r) { return typeof(r) == 'string' && r != '' });
-+}
-+
-+function getWifiIfacePrimaryRadio(s) {
-+	return getWifiIfaceRadios(s)[0] ?? null;
++	return L.toArray(s?.device);
 +}
 +
 +/* the values netifd's parse_bool() takes as true */
@@ -55,7 +45,7 @@ index 1e7a85df..68276970 100644
 -		for (let radioname in _state.radios) {
 +		/* an MLO network is in the state of every radio it has a link on:
 +		 * look at its primary radio first */
-+		const primary = getWifiIfacePrimaryRadio(s);
++		const primary = wifiRadioOf(s.device);
 +		const radionames = Object.keys(_state.radios).sort(function(a, b) {
 +			return (b == primary) - (a == primary);
 +		});
@@ -64,59 +54,7 @@ index 1e7a85df..68276970 100644
  			for (let netstate of _state.radios[radioname].interfaces) {
  
  				if (typeof(netstate.section) != 'string')
-@@ -196,7 +223,7 @@ function getWifiSidByNetid(netid) {
- 		const sections = uci.sections('wireless', 'wifi-iface');
- 		let n = 0;
- 		for (let s of sections) {
--			if (s.device != m[1])
-+			if (getWifiIfacePrimaryRadio(s) != m[1])
- 				continue;
- 
- 			if (++n == +m[2])
-@@ -224,12 +251,12 @@ function getWifiSidByIfname(ifname) {
- function getWifiNetidBySid(sid) {
- 	const s = uci.get('wireless', sid);
- 	if (s != null && s['.type'] == 'wifi-iface') {
--		const radioname = s.device;
--		if (typeof(radioname) == 'string') {
-+		const radioname = getWifiIfacePrimaryRadio(s);
-+		if (radioname != null) {
- 			const sections = uci.sections('wireless', 'wifi-iface');
- 			let n = 0;
- 			for (let sec of sections) {
--				if (sec.device != radioname)
-+				if (getWifiIfacePrimaryRadio(sec) != radioname)
- 					continue;
- 
- 				n++;
-@@ -237,7 +264,7 @@ function getWifiNetidBySid(sid) {
- 				if (sec['.name'] != s['.name'])
- 					continue;
- 
--				return [ '%s.network%d'.format(s.device, n), s.device ];
-+				return [ '%s.network%d'.format(radioname, n), radioname ];
- 			}
- 
- 		}
-@@ -1311,12 +1338,14 @@ Network = baseclass.extend(/** @lends LuCI.network.prototype */ {
- 			const networkCount = {};
- 
- 			for (let wf_if of uciWifiIfaces) {
--				if (typeof(wf_if.device) != 'string')
-+				const radioname = getWifiIfacePrimaryRadio(wf_if);
-+
-+				if (radioname == null)
- 					continue;
- 
--				networkCount[wf_if.device] = (networkCount[wf_if.device] || 0) + 1;
-+				networkCount[radioname] = (networkCount[radioname] || 0) + 1;
- 
--				const netid = '%s.network%d'.format(wf_if.device, networkCount[wf_if.device]);
-+				const netid = '%s.network%d'.format(radioname, networkCount[radioname]);
- 
- 				devices[netid] = this.instantiateDevice(netid);
- 			}
-@@ -1467,7 +1496,9 @@ Network = baseclass.extend(/** @lends LuCI.network.prototype */ {
+@@ -1475,7 +1496,9 @@ Network = baseclass.extend(/** @lends LuCI.network.prototype */ {
  	 * @param {Object<string, string|string[]>} options
  	 * The options to set for the newly added wireless network. This object
  	 * must at least contain a `device` property which is set to the radio
@@ -127,7 +65,7 @@ index 1e7a85df..68276970 100644
  	 *
  	 * @returns {Promise<null|LuCI.network.WifiNetwork>}
  	 * Returns a promise resolving to a `WifiNetwork` instance describing
-@@ -1477,14 +1508,21 @@ Network = baseclass.extend(/** @lends LuCI.network.prototype */ {
+@@ -1485,14 +1508,21 @@ Network = baseclass.extend(/** @lends LuCI.network.prototype */ {
  	addWifiNetwork(options) {
  		return initNetworkState().then(L.bind(function() {
  			if (options == null ||
@@ -153,16 +91,16 @@ index 1e7a85df..68276970 100644
  			/* XXX: need to add a named section (wifinet#) here */
  			const sid = uci.add('wireless', 'wifi-iface');
  			for (let key in options)
-@@ -3734,7 +3772,7 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
+@@ -3778,7 +3808,7 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
  		return Network.prototype.getWifiNetwork(network).then(L.bind(function(networkInstance) {
  			const uciWifiIface = (networkInstance.sid ? uci.get('wireless', networkInstance.sid) : null);
  
--			if (uciWifiIface == null || uciWifiIface['.type'] != 'wifi-iface' || uciWifiIface.device != this.sid)
+-			if (uciWifiIface == null || uciWifiIface['.type'] != 'wifi-iface' || wifiRadioOf(uciWifiIface.device) != this.sid)
 +			if (uciWifiIface == null || uciWifiIface['.type'] != 'wifi-iface' || !getWifiIfaceRadios(uciWifiIface).includes(this.sid))
  				return Promise.reject();
  
  			return networkInstance;
-@@ -3744,6 +3782,11 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
+@@ -3788,6 +3818,11 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
  	/**
  	 * Get all wireless networks associated with this wireless radio device.
  	 *
@@ -174,7 +112,7 @@ index 1e7a85df..68276970 100644
  	 * @returns {Promise<Array<LuCI.network.WifiNetwork>>}
  	 * Returns a promise resolving to an array of `Network.WifiNetwork`
  	 * instances representing the wireless networks associated with this
-@@ -3761,6 +3804,22 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
+@@ -3805,6 +3840,22 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
  		}, this));
  	},
  
@@ -197,16 +135,16 @@ index 1e7a85df..68276970 100644
  	/**
  	 * Adds a new wireless network associated with this radio device to the
  	 * configuration and sets its options to the provided values.
-@@ -3811,7 +3870,7 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
+@@ -3855,7 +3906,7 @@ WifiDevice = baseclass.extend(/** @lends LuCI.network.WifiDevice.prototype */ {
  				sid = getWifiSidByIfname(network);
  		}
  
--		if (sid == null || uci.get('wireless', sid, 'device') != this.sid)
+-		if (sid == null || wifiRadioOf(uci.get('wireless', sid, 'device')) != this.sid)
 +		if (sid == null || !getWifiIfaceRadios(uci.get('wireless', sid)).includes(this.sid))
  			return Promise.resolve(false);
  
  		uci.remove('wireless', sid);
-@@ -4022,12 +4081,51 @@ WifiNetwork = baseclass.extend(/** @lends LuCI.network.WifiNetwork.prototype */
+@@ -4066,12 +4117,51 @@ WifiNetwork = baseclass.extend(/** @lends LuCI.network.WifiNetwork.prototype */
  	/**
  	 * Get the name of the corresponding WiFi radio device.
  	 *
@@ -218,7 +156,7 @@ index 1e7a85df..68276970 100644
  	 * or `null` if it cannot be determined.
  	 */
  	getWifiDeviceName() {
--		return this.ubus('radio') || this.get('device');
+-		return this.ubus('radio') || wifiRadioOf(this.get('device'));
 +		const radios = getWifiIfaceRadios(uci.get('wireless', this.sid));
 +
 +		if (radios.length > 1)
@@ -259,6 +197,3 @@ index 1e7a85df..68276970 100644
  	},
  
  	/**
--- 
-2.43.0
-
