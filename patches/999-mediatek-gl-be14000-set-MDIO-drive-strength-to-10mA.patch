@@ -1,0 +1,43 @@
+From 3b8a05f1ada72803aa4941dde194f5cf90803d20 Mon Sep 17 00:00:00 2001
+From: Stefan Burger <stefan@burger-system.de>
+Date: Tue, 29 Dec 2026 13:54:50 +0100
+Subject: [PATCH] mediatek: filogic: gl-be14000: set MDIO drive strength to
+ 10mA
+
+The 10G WAN PHY (Realtek RTL8261D on mdio-bus:00) is unstable with the
+mainline default MTK_DRIVE_8mA on the mdc_mdio0 pin group: once the WAN
+link flapped, MDIO reads returned corrupted values, including in the
+read-only PHY ID registers (MII_PHYSID1/2 reading 0x0000), which made
+phylink decode bogus speed/duplex and finally drop the carrier.
+
+The GL.iNet vendor DTS configures MTK_DRIVE_10mA for the same pins.
+Measured on this board, same kernel and PHY:
+
+ - vendor firmware (10 mA):               4000/4000 reads clean @ 51 C
+ - mainline default (8 mA):               up to 1000/1000 corrupt @ 46 C
+ - mainline, pin state not applied,
+   bootloader left 10 mA:                  4000/4000 clean @ 60 C
+ - mainline with this change, driver
+   state applied (eth / mdc_mdio0):        4000/4000 clean @ 59 C over
+                                           12 h, carrier_changes = 1
+
+Keep function = "eth": the mainline pinctrl driver has no "mdio"
+function for mdc_mdio0 (the vendor pinctrl has an extra alias).
+
+Link: https://github.com/openwrt/openwrt/issues/26690
+Signed-off-by: Stefan Burger <stefan@burger-system.de>
+---
+
+diff --git a/target/linux/mediatek/dts/mt7988a-glinet-gl-be14000.dts b/target/linux/mediatek/dts/mt7988a-glinet-gl-be14000.dts
+index bf9ecf91..417b6c56 100644
+--- a/target/linux/mediatek/dts/mt7988a-glinet-gl-be14000.dts
++++ b/target/linux/mediatek/dts/mt7988a-glinet-gl-be14000.dts
+@@ -609,7 +609,7 @@
+ 
+ 		conf {
+ 			groups = "mdc_mdio0";
+-			drive-strength = <MTK_DRIVE_8mA>;
++			drive-strength = <MTK_DRIVE_10mA>;
+ 		};
+ 	};
+ 
